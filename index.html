@@ -2335,6 +2335,52 @@ function escapeJS(str) {
 const MAX_SERVICE_RADIUS_KM = 11;
 
 const BACKEND_URL = "https://gmds-super-app-2-o-1.onrender.com";
+
+const SERVERS = [
+  BACKEND_URL,                                        // মেইন
+  "https://gmds-super-app-2-o-szmr.onrender.com",     // ব্যাকআপ ১
+  // "https://YOUR-BACKUP-2.onrender.com",            // ব্যাকআপ ২ (পরে)
+];
+const rawFetch = window.fetch.bind(window);
+let active = 0, lastCheck = 0, checking = null;
+
+async function alive(url, ms) {
+  const c = new AbortController();
+  const t = setTimeout(() => c.abort(), ms);
+  try { return (await rawFetch(url + "/", { signal: c.signal, cache: "no-store" })).ok; }
+  catch (e) { return false; }
+  finally { clearTimeout(t); }
+}
+
+function findServer() {
+  if (checking) return checking;
+  checking = (async () => {
+    for (const ms of [6000, 45000])
+      for (let i = 0; i < SERVERS.length; i++)
+        if (await alive(SERVERS[i], ms)) { active = i; lastCheck = Date.now(); return; }
+  })().finally(() => checking = null);
+  return checking;
+}
+
+window.fetch = async function (input, opts = {}) {
+  if (typeof input !== "string" || !input.startsWith(BACKEND_URL + "/")) return rawFetch(input, opts);
+  const path = input.slice(BACKEND_URL.length);
+  const isGet = (opts.method || "GET").toUpperCase() === "GET";
+  if (Date.now() - lastCheck > 30000) await findServer();
+  try {
+    const r = await rawFetch(SERVERS[active] + path, opts);
+    if (![502, 503, 504].includes(r.status)) return r;
+    lastCheck = 0;
+    if (!isGet) return r;
+  } catch (e) {
+    lastCheck = 0;
+    if (!isGet || opts.signal?.aborted) throw e;
+  }
+  await findServer();
+  return rawFetch(SERVERS[active] + path, opts);
+};
+
+setInterval(() => { if (!document.hidden) findServer(); }, 30000);
     
 // 🛡️ সিকিউরড apiCall ফাংশন (ডিভাইস বাইন্ডিং টোকেন হেডার সহ)
 async function apiCall(path, body) {
